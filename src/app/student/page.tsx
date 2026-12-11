@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import SafetyNoticeBanner from "@/components/safety-notice-banner";
 import { eq } from "drizzle-orm";
@@ -16,7 +17,7 @@ import {
 } from "@/lib/exams";
 import { groupEndorsementItems } from "@/lib/pilot-endorsements";
 import { getStudyMaterials, type StudyMaterialSlot } from "@/lib/actions/study-materials";
-import { DASHBOARD_EXAM_ORDER, boxForCategory } from "@/lib/study-note-boxes";
+import { DASHBOARD_EXAM_ORDER } from "@/lib/study-note-boxes";
 import {
   SECTION_PHASE_LABELS,
   SECTION_TYPE_SHORT,
@@ -41,11 +42,14 @@ function LockedExamCard({ title }: { title: string }) {
 function LockedStudyNoteCard({ title }: { title: string }) {
   return (
     <div
-      className="flex items-center justify-between rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4"
+      className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5"
       title={INTRO_LOCK_TEXT}
     >
-      <div className="text-sm font-medium text-slate-500">{title}</div>
-      <span className="text-xs font-medium text-slate-500">🔒 Locked</span>
+      <div className="flex items-center gap-2 text-sm text-slate-500">
+        <span aria-hidden>📄</span>
+        {title}
+      </div>
+      <span className="shrink-0 text-xs font-medium text-slate-500">🔒 Locked</span>
     </div>
   );
 }
@@ -74,6 +78,48 @@ const PLACEHOLDER_EXAM_TITLES: Record<ExamCategory, string> = {
   ppt: "PPT/PPC Theory Knowledge Test",
   rt: "DTO Restricted Radio",
 };
+
+/** Batch 114 (Riaan, 11 Dec 2026): each exam and its study notes sit together
+ * in one subject block with a heading, so exams and notes no longer look alike. */
+const SUBJECT_HEADINGS: Record<ExamCategory, { icon: string; title: string; band: string }> = {
+  pg: { icon: "🪂", title: "Paragliding (PG) - Basic Licence", band: "bg-emerald-50 border-emerald-200 text-emerald-900" },
+  ppg: { icon: "⚙️", title: "Powered flight (PPG / PPT / PPC)", band: "bg-red-50 border-red-200 text-red-900" },
+  ppt: { icon: "⚙️", title: "Powered Trike/Chute (PPT/PPC)", band: "bg-amber-50 border-amber-200 text-amber-900" },
+  rt: { icon: "📻", title: "Radio (DTO Restricted)", band: "bg-indigo-50 border-indigo-200 text-indigo-900" },
+};
+
+function SubjectBlock({
+  icon,
+  title,
+  band,
+  exams,
+  notes,
+}: {
+  icon: string;
+  title: string;
+  band: string;
+  exams: ReactNode;
+  notes: ReactNode | null;
+}) {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className={`flex items-center gap-2 border-b px-4 py-2.5 ${band}`}>
+        <span aria-hidden className="text-lg">{icon}</span>
+        <h3 className="text-sm font-bold">{title}</h3>
+      </div>
+      <div className="grid md:grid-cols-2 md:divide-x md:divide-slate-100">
+        <div className="space-y-3 p-4">
+          <div className="text-xs font-bold uppercase tracking-wide text-red-700">📝 Exam</div>
+          {exams}
+        </div>
+        <div className="space-y-2 border-t border-slate-100 p-4 md:border-t-0">
+          <div className="text-xs font-bold uppercase tracking-wide text-sky-700">📚 Study notes for this exam</div>
+          {notes ?? <p className="text-sm text-slate-400">No study notes for this subject yet.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function ExamCard({ e }: { e: ExamSummary }) {
   const isPaper = e.source === "paper";
@@ -104,11 +150,15 @@ function ExamCard({ e }: { e: ExamSummary }) {
         ? "bg-amber-100 text-amber-800"
         : "bg-slate-100 text-slate-600";
 
+  // Batch 114: a clear action so the exam reads as "something to do",
+  // unlike the study notes beside it (which are things to read).
+  const action = e.status === "not_started" ? "Start exam" : e.status === "in_progress" ? "Continue" : "View";
+
   return (
-    <div className="rounded-xl border border-slate-200 bg-white hover:border-red-300">
-      <Link href={`/student/exams/${e.examId}`} className="flex items-center justify-between p-4">
-        <div>
-          <div className="text-sm font-medium text-slate-900">{e.title}</div>
+    <div className="overflow-hidden rounded-xl border border-l-4 border-slate-200 border-l-red-500 bg-white shadow-sm hover:border-red-300 hover:border-l-red-600">
+      <Link href={`/student/exams/${e.examId}`} className="flex items-center justify-between gap-3 p-4">
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-slate-900">{e.title}</div>
           <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${badgeColor}`}>
             {statusLabel}
           </span>
@@ -123,6 +173,7 @@ function ExamCard({ e }: { e: ExamSummary }) {
             />
           </div>
         )}
+        <span className="shrink-0 rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white">{action} &rarr;</span>
       </Link>
       {e.category === "rt" && e.status === "verified" && e.passed && (
         <a
@@ -152,14 +203,17 @@ function StudyNoteCard({ item }: { item: StudyMaterialSlot }) {
       href={item.filename ? `/api/study-material/${item.filename}` : item.linkUrl!}
       target={item.filename ? undefined : "_blank"}
       rel={item.filename ? undefined : "noreferrer"}
-      className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 hover:border-red-300"
+      className="flex items-center justify-between gap-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 hover:border-sky-400 hover:bg-sky-100"
     >
-      <div>
-        <div className="text-sm font-medium text-slate-900">{item.title}</div>
-        {item.filename && <div className="text-xs text-slate-500">{formatBytes(item.fileSize)}</div>}
+      <div className="flex min-w-0 items-start gap-2">
+        <span aria-hidden className="mt-0.5">{item.filename ? "📄" : "🔗"}</span>
+        <div className="min-w-0">
+          <div className="text-sm text-slate-800">{item.title}</div>
+          {item.filename && <div className="text-xs text-slate-500">{formatBytes(item.fileSize)}</div>}
+        </div>
       </div>
-      <span className="text-sm font-medium text-red-600">
-        {item.filename ? "Download" : "Open link"}
+      <span className="shrink-0 text-xs font-semibold text-sky-700">
+        {item.filename ? "Download ↓" : "Open link ↗"}
       </span>
     </a>
   );
@@ -189,7 +243,7 @@ export default async function StudentDashboard() {
     (cat) => ({
       category: cat,
       exams: examSummaries.filter((e) => e.category === cat),
-      notes: studyMaterialItems.filter((n) => n.dashboardBox === boxForCategory(cat)),
+      notes: studyMaterialItems.filter((n) => n.dashboardExams.includes(cat)),
     })
   );
   const uncategorisedExams = examSummaries.filter((e) => !e.category);
@@ -325,49 +379,60 @@ export default async function StudentDashboard() {
 
       {(examRows.length > 0 || uncategorisedExams.length > 0) && (
         <section>
-          <div className="mb-3 hidden grid-cols-2 gap-6 md:grid">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Exams</h2>
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-              Study Notes{" "}
-              <Link href="/student/study-notes" className="font-normal normal-case tracking-normal text-red-600 hover:underline">
-                (see Study Notes in the top menu for more)
-              </Link>
-            </h2>
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Exams &amp; study notes</h2>
+            <Link href="/student/study-notes" className="text-sm font-medium text-sky-700 hover:underline">
+              All study notes &rarr;
+            </Link>
           </div>
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500 md:hidden">
-            Exams &amp; study notes
-          </h2>
-          <div className="space-y-3">
-            {examRows.map((row) => (
-              <div key={row.category} className="grid items-start gap-3 md:grid-cols-2 md:gap-6">
-                <div className="space-y-3">
-                  {row.exams.length > 0 ? (
-                    row.exams.map((e) =>
-                      intro ? <LockedExamCard key={e.examId} title={e.title} /> : <ExamCard key={e.examId} e={e} />
-                    )
-                  ) : (
-                    <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4">
-                      <div className="text-sm font-medium text-slate-500">
-                        {PLACEHOLDER_EXAM_TITLES[row.category]}
+          <div className="space-y-4">
+            {examRows.map((row) => {
+              const h = SUBJECT_HEADINGS[row.category];
+              return (
+                <SubjectBlock
+                  key={row.category}
+                  icon={h.icon}
+                  title={h.title}
+                  band={h.band}
+                  exams={
+                    row.exams.length > 0 ? (
+                      row.exams.map((e) =>
+                        intro ? <LockedExamCard key={e.examId} title={e.title} /> : <ExamCard key={e.examId} e={e} />
+                      )
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4">
+                        <div className="text-sm font-medium text-slate-500">{PLACEHOLDER_EXAM_TITLES[row.category]}</div>
+                        <span className="mt-1 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
+                          Under construction
+                        </span>
                       </div>
-                      <span className="mt-1 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
-                        Under construction
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <div className="space-y-3">
-                  {row.notes.map((n) =>
-                    intro ? <LockedStudyNoteCard key={n.id} title={n.title ?? n.originalName ?? "Study note"} /> : <StudyNoteCard key={n.id} item={n} />
-                  )}
-                </div>
-              </div>
-            ))}
-            {uncategorisedExams.map((e) => (
-              <div key={e.examId} className="grid items-start gap-3 md:grid-cols-2 md:gap-6">
-                {intro ? <LockedExamCard title={e.title} /> : <ExamCard e={e} />}
-              </div>
-            ))}
+                    )
+                  }
+                  notes={
+                    row.notes.length > 0
+                      ? row.notes.map((n) =>
+                          intro ? (
+                            <LockedStudyNoteCard key={n.id} title={n.title ?? n.originalName ?? "Study note"} />
+                          ) : (
+                            <StudyNoteCard key={n.id} item={n} />
+                          )
+                        )
+                      : null
+                  }
+                />
+              );
+            })}
+            {uncategorisedExams.length > 0 && (
+              <SubjectBlock
+                icon="📝"
+                title="Other exams"
+                band="bg-slate-50 border-slate-200 text-slate-800"
+                exams={uncategorisedExams.map((e) =>
+                  intro ? <LockedExamCard key={e.examId} title={e.title} /> : <ExamCard key={e.examId} e={e} />
+                )}
+                notes={null}
+              />
+            )}
           </div>
         </section>
       )}

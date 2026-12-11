@@ -808,6 +808,10 @@ export const studyMaterials = sqliteTable(
     // Radio, 4 = PPT (see STUDY_NOTE_BOXES in lib/study-note-boxes.ts).
     // Null = Study Notes page only, not on the dashboard.
     dashboardBox: integer("dashboard_box"),
+    // Batch 114 (Riaan, 11 Dec 2026): a note can sit next to several exams --
+    // comma list of exam categories ("pg,ppg,rt"). Null = fall back to
+    // dashboardBox (older rows); "" = Study Notes page only.
+    dashboardExams: text("dashboard_exams"),
   },
   (table) => [uniqueIndex("study_materials_slot_unique").on(table.slot)]
 );

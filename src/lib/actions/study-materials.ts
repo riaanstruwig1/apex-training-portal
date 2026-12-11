@@ -1,5 +1,7 @@
 "use server";
 
+import type { ExamCategoryKey } from "@/lib/exam-category-key";
+import { noteExamCategories, cleanExamCategories } from "@/lib/study-note-boxes";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
@@ -28,6 +30,8 @@ export type StudyMaterialSlot = {
   /** V24 item 74: dashboard box 1-4 (next to the matching exam), or null =
    * Study Notes page only. See lib/study-note-boxes.ts. */
   dashboardBox: number | null;
+  /** Batch 114: the exams this note shows next to on the dashboard. */
+  dashboardExams: ExamCategoryKey[];
 };
 
 /** All 8 slots (1-8), in order -- synthesizes an empty placeholder for any
@@ -50,6 +54,7 @@ export async function getStudyMaterials(): Promise<StudyMaterialSlot[]> {
       uploadedAt: row?.uploadedAt ?? null,
       linkUrl: row?.linkUrl ?? null,
       dashboardBox: row?.dashboardBox ?? null,
+      dashboardExams: row ? noteExamCategories(row) : [],
     };
   });
 }
@@ -82,8 +87,10 @@ export async function saveStudyMaterialSlot(
   }
   if (!title) return { error: "Give this item a title." };
 
-  const boxRaw = Number(formData.get("dashboardBox") ?? 0);
-  const dashboardBox = Number.isInteger(boxRaw) && boxRaw >= 1 && boxRaw <= 4 ? boxRaw : null;
+  // Batch 114: tick boxes -- show next to one or more exams.
+  const exams = cleanExamCategories(formData.getAll("dashboardExams").map(String));
+  const dashboardExams = exams.join(",");
+  const dashboardBox = exams[0] === "pg" ? 1 : exams[0] === "ppg" ? 2 : exams[0] === "rt" ? 3 : null;
 
   const fileInput = formData.get("file");
   const linkInput = String(formData.get("linkUrl") ?? "").trim();
@@ -132,13 +139,14 @@ export async function saveStudyMaterialSlot(
     if (existing) {
       await db
         .update(studyMaterials)
-        .set({ title, dashboardBox, ...(attachmentFields ?? {}) })
+        .set({ title, dashboardBox, dashboardExams, ...(attachmentFields ?? {}) })
         .where(eq(studyMaterials.id, existing.id));
     } else {
       await db.insert(studyMaterials).values({
         slot,
         title,
         dashboardBox,
+        dashboardExams,
         filename: attachmentFields!.filename,
         originalName: attachmentFields!.originalName,
         fileSize: attachmentFields!.fileSize,

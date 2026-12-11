@@ -14,9 +14,10 @@ export default async function StudyMaterialAdminPage() {
       <p className="mb-6 max-w-2xl text-sm text-slate-500">
         Up to 8 study notes -- slide decks, notes, videos -- as an upload (ZIP,
         PowerPoint, Word or PDF, up to 50MB) or a link. Students see them all on
-        their Study Notes page. Pick a dashboard box (1-4) to also show an item
-        on the student dashboard next to the matching exam: 1 Basic Licence (PG),
-        2 PPG, 3 DTO Radio, 4 PPT/PPC.
+        their Study Notes page. Under Edit, tick the exam(s) a note belongs to and it
+        also shows on the student dashboard next to that exam: Basic Licence (PG),
+        Powered flight (PPG / PPT / PPC) or DTO Restricted Radio. One note can sit
+        next to more than one exam.
       </p>
       <p className="mb-4 max-w-2xl text-sm text-slate-500">
         🔗 <strong>Copy link</strong> next to a note copies a link you can paste in a WhatsApp or email. It opens

@@ -1,28 +1,47 @@
-// V24 item 74 (1 Oct 2026): the CFI picks which dashboard box (1-4) a study
-// note sits in, next to the matching exam. Box numbers follow Riaan's own
-// example order -- and each box is tied to an exam, not a screen position,
-// so a note stays next to the right exam even when a student's training
-// type hides some exams. Client-safe (used by the CFI editor too).
+// V24 item 74 (1 Oct 2026): the CFI picks where a study note shows on the
+// student dashboard, next to the matching exam. Client-safe (used by the CFI
+// editor too).
+//
+// Batch 114 (Riaan, 11 Dec 2026): tick boxes instead of one "box" -- a note
+// can sit next to several exams (e.g. the PG/PPG presentation next to both
+// the PG exam and the powered-flight exam). Box 4 (the old PPT/PPC exam) was
+// retired by batch 113; its notes now show next to the combined powered exam.
 
 import type { ExamCategoryKey } from "@/lib/exam-category-key";
 
 export type StudyNoteBox = 1 | 2 | 3 | 4;
 
-export const STUDY_NOTE_BOXES: { box: StudyNoteBox; category: ExamCategoryKey; label: string }[] = [
-  { box: 1, category: "pg", label: "1 — next to Basic Licence (PG) exam" },
-  { box: 2, category: "ppg", label: "2 — next to PPG Theory exam" },
-  { box: 3, category: "rt", label: "3 — next to DTO Restricted Radio exam" },
-  { box: 4, category: "ppt", label: "4 — next to PPT/PPC Theory exam" },
+/** The exams a note can be shown next to, in dashboard order. */
+export const DASHBOARD_EXAM_CHOICES: { category: ExamCategoryKey; label: string }[] = [
+  { category: "pg", label: "Basic Licence (PG) exam" },
+  { category: "ppg", label: "Powered flight (PPG / PPT / PPC) exam" },
+  { category: "rt", label: "DTO Restricted Radio exam" },
 ];
 
-/** Dashboard exam rows run in this order (Riaan's example: Basic Licence,
- * PPG, DTO Radio, PPT). */
-export const DASHBOARD_EXAM_ORDER: ExamCategoryKey[] = ["pg", "ppg", "rt", "ppt"];
+/** Dashboard exam rows run in this order. */
+export const DASHBOARD_EXAM_ORDER: ExamCategoryKey[] = ["pg", "ppg", "rt"];
 
-export function boxForCategory(category: ExamCategoryKey): StudyNoteBox {
-  return STUDY_NOTE_BOXES.find((b) => b.category === category)!.box;
+const BOX_TO_CATEGORY: Record<number, ExamCategoryKey> = { 1: "pg", 2: "ppg", 3: "rt", 4: "ppg" };
+const VALID = new Set<string>(DASHBOARD_EXAM_CHOICES.map((c) => c.category));
+
+/** Which exams a note shows next to. `dashboardExams` wins; older rows only
+ * have `dashboardBox`. */
+export function noteExamCategories(note: { dashboardExams: string | null; dashboardBox: number | null }): ExamCategoryKey[] {
+  if (note.dashboardExams !== null) {
+    return note.dashboardExams
+      .split(",")
+      .map((c) => c.trim())
+      .filter((c): c is ExamCategoryKey => VALID.has(c));
+  }
+  const c = note.dashboardBox ? BOX_TO_CATEGORY[note.dashboardBox] : undefined;
+  return c ? [c] : [];
 }
 
-export function categoryForBox(box: number | null | undefined): ExamCategoryKey | null {
-  return STUDY_NOTE_BOXES.find((b) => b.box === box)?.category ?? null;
+export function examChoiceLabel(category: ExamCategoryKey): string {
+  return DASHBOARD_EXAM_CHOICES.find((c) => c.category === category)?.label ?? category;
+}
+
+/** Clean a list of posted categories (form tick boxes). */
+export function cleanExamCategories(values: string[]): ExamCategoryKey[] {
+  return DASHBOARD_EXAM_CHOICES.map((c) => c.category).filter((c) => values.includes(c));
 }

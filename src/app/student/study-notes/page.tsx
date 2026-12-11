@@ -1,7 +1,7 @@
 import { requireStudent } from "@/lib/auth/dal";
 import { getStudyMaterials } from "@/lib/actions/study-materials";
 import { visibleExamCategories, EXAM_CATEGORY_ORDER } from "@/lib/exams";
-import { categoryForBox } from "@/lib/study-note-boxes";
+
 import { INTRO_LOCK_TEXT, isIntroCourse } from "@/lib/intro-course";
 
 function formatBytes(bytes: number | null): string {
@@ -23,8 +23,8 @@ export default async function StudyNotesPage() {
   const intro = isIntroCourse(profile?.courseLevel);
   const items = slots.filter((s) => {
     if (!s.filename && !s.linkUrl) return false;
-    const cat = categoryForBox(s.dashboardBox);
-    return !cat || visible.includes(cat);
+    // Batch 114: shown if it isn't tied to an exam, or to at least one the student can see.
+    return s.dashboardExams.length === 0 || s.dashboardExams.some((c) => visible.includes(c));
   });
 
   return (

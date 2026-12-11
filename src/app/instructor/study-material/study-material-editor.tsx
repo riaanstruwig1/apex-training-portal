@@ -7,7 +7,7 @@ import {
   type StudyMaterialSlot,
   type SaveSlotState,
 } from "@/lib/actions/study-materials";
-import { STUDY_NOTE_BOXES, categoryForBox } from "@/lib/study-note-boxes";
+import { DASHBOARD_EXAM_CHOICES, examChoiceLabel } from "@/lib/study-note-boxes";
 
 function formatBytes(bytes: number | null): string {
   if (!bytes) return "";
@@ -71,25 +71,26 @@ function SlotForm({ slot, onDone }: { slot: StudyMaterialSlot; onDone: () => voi
         />
       </div>
       <div>
-        <label htmlFor={`box-${slot.slot}`} className="mb-1 block text-xs font-medium text-slate-500">
-          Show on the student dashboard
-        </label>
-        <select
-          id={`box-${slot.slot}`}
-          name="dashboardBox"
-          defaultValue={slot.dashboardBox ?? ""}
-          className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
-        >
-          <option value="">Not on dashboard (Study Notes page only)</option>
-          {STUDY_NOTE_BOXES.map((b) => (
-            <option key={b.box} value={b.box}>
-              Box {b.label}
-            </option>
+        <div className="mb-1 block text-xs font-medium text-slate-500">
+          Show on the student dashboard next to (tick one or more)
+        </div>
+        <div className="space-y-1 rounded-md border border-slate-200 bg-slate-50 p-2">
+          {DASHBOARD_EXAM_CHOICES.map((c) => (
+            <label key={c.category} className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                name="dashboardExams"
+                value={c.category}
+                defaultChecked={slot.dashboardExams.includes(c.category)}
+                className="h-4 w-4"
+              />
+              {c.label}
+            </label>
           ))}
-        </select>
+        </div>
         <p className="mt-1 text-xs text-slate-400">
-          A box only shows for students who can see that exam. Every item is also on the
-          students&apos; Study Notes page.
+          Nothing ticked = Study Notes page only. A note only shows to students who can see that
+          exam. Every item is also on the students&apos; Study Notes page.
         </p>
       </div>
       <div>
@@ -221,9 +222,14 @@ function SlotRow({ slot, canEdit }: { slot: StudyMaterialSlot; canEdit: boolean 
       <div>
         <div className="text-sm font-medium text-slate-900">
           {slot.title}
-          {slot.dashboardBox && categoryForBox(slot.dashboardBox) && (
-            <span className="ml-2 rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">
-              Dashboard box {slot.dashboardBox}
+          {slot.dashboardExams.map((c) => (
+            <span key={c} className="ml-2 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700">
+              Next to {examChoiceLabel(c)}
+            </span>
+          ))}
+          {slot.dashboardExams.length === 0 && (
+            <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
+              Study Notes page only
             </span>
           )}
         </div>

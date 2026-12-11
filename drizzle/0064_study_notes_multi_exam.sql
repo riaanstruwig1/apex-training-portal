@@ -1,0 +1,1 @@
+ALTER TABLE `study_materials` ADD `dashboard_exams` text;
