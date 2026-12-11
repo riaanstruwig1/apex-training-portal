@@ -9,6 +9,8 @@ import ExamForm from "./exam-form";
 import { defaultCallSignPrefix } from "@/lib/call-sign";
 import StartExamGate from "./start-exam-gate";
 import { INTRO_LOCK_TEXT, isIntroCourse } from "@/lib/intro-course";
+import { courseOptionsFor, EXAM_COURSE_LABELS } from "@/lib/exam-course";
+import { parseTrainingTypes } from "@/lib/training-types";
 
 export default async function StudentExamPage(
   props: PageProps<"/student/exams/[examId]">
@@ -109,7 +111,9 @@ export default async function StudentExamPage(
     );
   }
 
-  if (peek.exam.timeLimitMinutes && !peek.attempt) {
+  // Batch 113: a combined exam also stops here (timed or not) so the student
+  // can pick his course -- PPG, PPT or PPC -- before the attempt is created.
+  if ((peek.exam.timeLimitMinutes || peek.exam.hasCourseSections) && !peek.attempt) {
     return (
       <div className="space-y-6">
         <div>
@@ -122,6 +126,14 @@ export default async function StudentExamPage(
           examId={examId}
           timeLimitMinutes={peek.exam.timeLimitMinutes}
           retryCooldownDays={peek.exam.retryCooldownDays}
+          courseOptions={
+            peek.exam.hasCourseSections
+              ? courseOptionsFor(parseTrainingTypes(studentProfile?.trainingType)).map((c) => ({
+                  value: c,
+                  label: EXAM_COURSE_LABELS[c],
+                }))
+              : []
+          }
         />
       </div>
     );

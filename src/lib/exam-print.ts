@@ -17,9 +17,12 @@ import {
   Footer,
   PageNumber,
   TableBorders,
+  TabStopType,
+  ShadingType,
 } from "docx";
 import type { ExamDetail, AttemptView } from "@/lib/exams";
 import { effectiveMarks } from "@/lib/exam-marks";
+import { isExamCourse } from "@/lib/exam-course";
 
 const NO_BORDERS = TableBorders.NONE;
 
@@ -85,6 +88,15 @@ export async function buildExamDocx(
   // regulatory text, just the student's answers and score.
   const useSahpaMasterCover = exam.category === "pg" || exam.category === "ppg" || exam.category === "ppt";
 
+  // Batch 113: the combined PPG/PPT/PPC exam prints like the SAHPA paper
+  // (Word/PDF draft approved 11 Dec 2026): multiple-choice questions with
+  // their a-d options, the student's own pick ticked or crossed, the course
+  // tick box, "C / D / E" marks column and a version footer.
+  const combined = exam.hasCourseSections;
+  const courseChoice = attempt.courseChoice;
+  const sectionLabel = (code: string, course: string | null) =>
+    combined && course && course !== "common" ? "C / D / E" : code;
+
   const dateWritten = attempt.submittedAt
     ? attempt.submittedAt.toLocaleDateString()
     : "";
@@ -128,8 +140,15 @@ export async function buildExamDocx(
         }),
       ];
 
+  const tick = (c: string) => (courseChoice === c ? "[ X ]" : "[   ]");
   const headerParas = [
     fieldLine("Student Name", studentName),
+    ...(combined
+      ? [
+          fieldLine("Student No", "________________________________"),
+          fieldLine("Course (tick one)", `${tick("ppg")} PPG        ${tick("ppt")} PPT        ${tick("ppc")} PPC`),
+        ]
+      : []),
     fieldLine("Date Exam written", dateWritten),
     fieldLine("Instructor name", instructorName),
     fieldLine("Instructor Signature", ""),
@@ -179,7 +198,7 @@ export async function buildExamDocx(
   // exactly the "----- / 20" layout of the master paper, just filled in.
   const letterRow = new TableRow({
     children: [
-      ...exam.sections.map((s) => marksCell([run(s.code, { bold: true })])),
+      ...exam.sections.map((s) => marksCell([run(sectionLabel(s.code, s.course), { bold: true })])),
       marksCell([]),
       marksCell([]),
     ],
@@ -262,6 +281,14 @@ export async function buildExamDocx(
       children: [new TextRun({ text: exam.title.toUpperCase(), bold: true, size: 56 })],
     }),
   ];
+  if (combined) {
+    titleParas.push(
+      new Paragraph({
+        spacing: { after: 40 },
+        children: [new TextRun({ text: "PPG  -  PPT  -  PPC", bold: true, size: 28 })],
+      })
+    );
+  }
   if (exam.subtitle) {
     titleParas.push(
       new Paragraph({
@@ -378,8 +405,25 @@ export async function buildExamDocx(
     }),
   ];
 
+  const commonTotal = exam.sections.filter((x) => !x.course || x.course === "common").reduce((n, x) => n + x.totalMarks, 0);
+  const courseTotal = exam.totalMarks - commonTotal;
+  const instr = (text: string, bold = false) =>
+    new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text, bold })] });
+  const combinedInstructionParas = [
+    instr("You are encouraged to complete this paper as soon as convenient, after or during your course, whilst all information is still fresh in your mind."),
+    instr("Air law questions (Section A) to be passed, 100%", true),
+    instr("HOW THIS PAPER IS SET UP:", true),
+    instr(`Section A (Air Law & Radio) and Section B (Engine, Safety & General Airmanship) are common and must be answered by every candidate (${commonTotal} marks).`),
+    instr(`Then answer ONLY the one section that matches your course: Section C for PPG, Section D for PPT, Section E for PPC (${courseTotal} marks each). Total ${commonTotal + courseTotal} marks.`),
+    instr("This is a multiple-choice paper. Each question has ONE correct answer. Circle the letter (a, b, c or d) of the answer you choose. Marks per question are shown at the right of each question."),
+    instr("NOTE: This is an open book research examination. The test answers must be your own effort, and should not be copied from others!"),
+    instr("If you change an answer, cross out the first choice clearly and circle the new one."),
+  ];
+
   const instructionParas =
-    exam.category === "pg"
+    combined
+      ? combinedInstructionParas
+      : exam.category === "pg"
       ? pgInstructionParas
       : exam.category === "ppg" || exam.category === "ppt"
         ? ppgInstructionParas
@@ -400,6 +444,93 @@ export async function buildExamDocx(
   ];
 
   for (const [sectionIdx, section] of exam.sections.entries()) {
+    if (combined) {
+      const isCommon = !section.course || section.course === "common";
+      const mustPass = (exam.mustPassSections ?? "").split(",").map((c) => c.trim()).includes(section.code);
+      const note = isCommon
+        ? `Compulsory for all candidates.${mustPass ? " Must be answered 100% correctly." : ""}`
+        : `Answer this section ONLY if your course is ${isExamCourse(section.course) ? section.course.toUpperCase() : ""}.`;
+      body.push(
+        new Paragraph({
+          pageBreakBefore: true,
+          spacing: { before: 120, after: 40 },
+          shading: { type: ShadingType.CLEAR, fill: "E8E8E8", color: "auto" },
+          keepNext: true,
+          children: [
+            new TextRun({
+              text: `SECTION ${section.code}: ${section.name}  -  ${fmtMark(section.totalMarks)} marks`,
+              bold: true,
+              size: 22,
+            }),
+          ],
+        }),
+        new Paragraph({ spacing: { after: 160 }, keepNext: true, children: [new TextRun({ text: note, italics: true, size: 19 })] })
+      );
+      for (const q of section.questions) {
+        const got = effectiveMarks(q);
+        const isCorrect = got >= q.marks;
+        const humanNumber = q.code.replace(".", "");
+        body.push(
+          new Paragraph({
+            tabStops: [{ type: TabStopType.RIGHT, position: 9638 }],
+            keepNext: true,
+            keepLines: true,
+            spacing: { before: 200, after: 50 },
+            children: [
+              new TextRun({ text: `Question ${humanNumber}:`, bold: true, size: 21 }),
+              new TextRun({ text: "\t" }),
+              new TextRun({ text: `(${fmtMark(q.marks)})`, bold: true, size: 21 }),
+            ],
+          }),
+          new Paragraph({ keepNext: true, keepLines: true, spacing: { after: 70 }, children: [new TextRun({ text: q.prompt, size: 20 })] })
+        );
+        q.options.forEach((o, i) => {
+          const picked = o.id === q.selectedOptionId;
+          body.push(
+            new Paragraph({
+              indent: { left: 400, hanging: 300 },
+              spacing: { after: 30 },
+              keepLines: true,
+              keepNext: i < q.options.length - 1,
+              children: [
+                new TextRun({ text: `${o.label.toLowerCase()})  ${o.text ?? ""}`, size: 20, bold: picked }),
+                ...(picked
+                  ? [new TextRun({ text: isCorrect ? "   ✔" : "   ✘", bold: true, color: isCorrect ? "1a7a3a" : "c0392b", size: 22 })]
+                  : []),
+              ],
+            })
+          );
+        });
+        if (!q.selectedOptionId) {
+          body.push(new Paragraph({ spacing: { before: 30 }, children: [new TextRun({ text: "(no answer)", italics: true, size: 19 })] }));
+        }
+        if (q.awardedMarks !== null || q.staffNote || q.answerChanged) {
+          const orig = q.options.find((o) => o.id === q.originalOptionId);
+          body.push(
+            new Paragraph({
+              spacing: { before: 40 },
+              children: [
+                ...(q.answerChanged
+                  ? [new TextRun({ text: `Answer corrected by instructor (student's answer: ${orig ? orig.label.toLowerCase() : "none"}). `, bold: true, color: "8a5a00", size: 19 })]
+                  : []),
+                ...(q.awardedMarks !== null
+                  ? [new TextRun({ text: `Mark corrected: ${fmtMark(got)} / ${q.marks}. `, bold: true, color: "8a5a00", size: 19 })]
+                  : []),
+                ...(q.staffNote ? [new TextRun({ text: `Instructor note: ${q.staffNote}`, italics: true, size: 19 })] : []),
+              ],
+            })
+          );
+        }
+      }
+      body.push(
+        new Paragraph({
+          spacing: { before: 150, after: 100 },
+          alignment: AlignmentType.RIGHT,
+          children: [new TextRun({ text: `Section Total: ${fmtMark(sectionEarned[sectionIdx])} / ${fmtMark(section.totalMarks)}`, bold: true })],
+        })
+      );
+      continue;
+    }
     body.push(
       new Paragraph({
         heading: HeadingLevel.HEADING_2,
@@ -569,7 +700,22 @@ export async function buildExamDocx(
     );
   }
 
-  const pageFooter = new Footer({
+  const pageFooter = combined
+    ? new Footer({
+        children: [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            style: "Footer",
+            children: [
+              new TextRun({ text: `SAHPA Powered Flight Theoretical Knowledge Test (PPG / PPT / PPC) \u2013 ${exam.subtitle ?? ""} - Page `, size: 16, color: "666666" }),
+              new TextRun({ children: [PageNumber.CURRENT], size: 16, color: "666666" }),
+              new TextRun({ text: " of ", size: 16, color: "666666" }),
+              new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 16, color: "666666" }),
+            ],
+          }),
+        ],
+      })
+    : new Footer({
     children: [
       new Paragraph({
         border: { top: { style: BorderStyle.SINGLE, size: 8, color: "8B0000" } },
@@ -583,6 +729,14 @@ export async function buildExamDocx(
   });
 
   const doc = new Document({
+    ...(combined
+      ? {
+          styles: {
+            default: { document: { run: { font: "Arial", size: 20 } } },
+            paragraphStyles: [{ id: "Footer", name: "footer", basedOn: "Normal", run: { size: 16, color: "666666", font: "Arial" } }],
+          },
+        }
+      : {}),
     sections: [
       {
         properties: {},

@@ -17,11 +17,13 @@ export type AttemptStatus = "not_started" | "in_progress" | "submitted" | "verif
 export type ExamCategory = "pg" | "ppg" | "ppt" | "rt";
 export const EXAM_CATEGORY_LABELS: Record<ExamCategory, string> = {
   pg: "PG Exam",
-  ppg: "PPG Exam",
-  ppt: "PPT/PPC Exam",
+  ppg: "PPG/PPT/PPC Exam",
+  ppt: "PPT/PPC Exam (retired)",
   rt: "SAHPA RT Exam",
 };
-export const EXAM_CATEGORY_ORDER: ExamCategory[] = ["pg", "ppg", "ppt", "rt"];
+// Batch 113: the single combined PPG/PPT/PPC exam lives in the "ppg" category;
+// the old "ppt" category is retired and no longer listed.
+export const EXAM_CATEGORY_ORDER: ExamCategory[] = ["pg", "ppg", "rt"];
 
 // Re-exported so existing server-side callers can keep importing these from
 // "@/lib/exams" -- but the underlying module has no "server-only" guard, so
@@ -32,6 +34,7 @@ export const EXAM_CATEGORY_ORDER: ExamCategory[] = ["pg", "ppg", "ppt", "rt"];
 export type { TrainingType } from "@/lib/training-types";
 export { parseTrainingTypes, formatTrainingTypes } from "@/lib/training-types";
 import { parseTrainingTypes } from "@/lib/training-types";
+import { sectionApplies, RETIRED_EXAM_SLUGS } from "@/lib/exam-course";
 
 /**
  * Which exam categories a student should see, based on what they signed up
@@ -59,7 +62,7 @@ export function visibleExamCategories(
     }
     if (t === "ppt") {
       visible.add("pg");
-      visible.add("ppt");
+      visible.add("ppg"); // batch 113: the combined PPG/PPT/PPC exam
       visible.add("rt");
     }
   }
@@ -133,23 +136,45 @@ export async function getExamsForStudent(
   const allExamsUnfiltered = await db.select().from(exams).orderBy(exams.order);
   // A category-less exam (not yet slotted into PG/PPG/PPT/RT) always stays
   // visible -- only exams with a recognized category are gated.
-  const allExams = visibleCategories
+  const allExamsVisible = visibleCategories
     ? allExamsUnfiltered.filter(
         (e) => !e.category || visibleCategories.includes(e.category as ExamCategory)
       )
     : allExamsUnfiltered;
+  const latestByExam = await latestAttemptsByExam(studentId);
+  // Batch 113: retired single-course exams only stay listed for a student
+  // who already has an attempt at them (so his old result is not lost).
+  const allExams = allExamsVisible.filter(
+    (e) => !RETIRED_EXAM_SLUGS.includes(e.slug) || latestByExam.has(e.id)
+  );
 
+  // Per exam: questions per section course, so a combined exam counts only
+  // the common questions plus the student's chosen course (or, before he has
+  // chosen, the common ones plus the largest course section).
   const questionCounts = await db
     .select({
       examId: examSections.examId,
+      course: examSections.course,
       count: sql<number>`count(*)`.as("count"),
     })
     .from(examQuestions)
     .innerJoin(examSections, eq(examQuestions.sectionId, examSections.id))
-    .groupBy(examSections.examId);
-  const countByExam = new Map(questionCounts.map((r) => [r.examId, Number(r.count)]));
-
-  const latestByExam = await latestAttemptsByExam(studentId);
+    .groupBy(examSections.examId, examSections.course);
+  const countByExam = new Map<string, number>();
+  for (const e of allExams) {
+    const rows = questionCounts.filter((r) => r.examId === e.id);
+    const choice = latestByExam.get(e.id)?.courseChoice ?? null;
+    let common = 0;
+    let bestOther = 0;
+    for (const r of rows) {
+      const n = Number(r.count);
+      if (!r.course || r.course === "common") common += n;
+      else if (choice) {
+        if (r.course === choice) common += n;
+      } else bestOther = Math.max(bestOther, n);
+    }
+    countByExam.set(e.id, common + bestOther);
+  }
 
   const answeredCounts = await db
     .select({
@@ -227,6 +252,8 @@ export type ExamSectionView = {
   id: string;
   code: string;
   name: string;
+  /** Batch 113: null/"common" or the course this section belongs to. */
+  course: string | null;
   totalMarks: number;
   questions: ExamQuestionView[];
 };
@@ -242,6 +269,8 @@ export type ExamDetail = {
   timeLimitMinutes: number | null;
   retryCooldownDays: number | null;
   totalMarks: number;
+  /** Batch 113: true when the exam has course sections (PPG/PPT/PPC). */
+  hasCourseSections: boolean;
   sections: ExamSectionView[];
 };
 
@@ -266,6 +295,8 @@ export type AttemptView = {
   /** CFI's own final result, overriding the calculated one (or null). */
   resultOverride: "pass" | "fail" | null;
   resultOverrideNote: string | null;
+  /** Batch 113: the course chosen for a combined exam (null = none yet). */
+  courseChoice: string | null;
   /** Radio exam only (batch 90): the student's three call sign choices. */
   callSignChoices: [string, string, string];
 };
@@ -341,6 +372,7 @@ export async function getExamDetail(
         .where(inArray(examQuestions.sectionId, sectionIds))
         .orderBy(examQuestions.order)
     : [];
+  const hasCourseSections = sectionRows.some((s) => s.course && s.course !== "common");
 
   const questionIds = questionRows.map((q) => q.id);
   const optionRows = questionIds.length
@@ -386,10 +418,14 @@ export async function getExamDetail(
     optionsByQuestion.set(o.questionId, list);
   }
 
-  const sections: ExamSectionView[] = sectionRows.map((s) => ({
+  // Batch 113: a combined exam shows/marks only the common sections plus the
+  // course this attempt chose. Before a choice is made, only the common ones.
+  const applicableSectionRows = sectionRows.filter((s) => sectionApplies(s.course, attemptRow?.courseChoice));
+  const sections: ExamSectionView[] = applicableSectionRows.map((s) => ({
     id: s.id,
     code: s.code,
     name: s.name,
+    course: s.course ?? null,
     totalMarks: s.totalMarks,
     questions: questionRows
       .filter((q) => q.sectionId === s.id)
@@ -432,6 +468,7 @@ export async function getExamDetail(
       timeLimitMinutes: exam.timeLimitMinutes,
       retryCooldownDays: exam.retryCooldownDays,
       totalMarks,
+      hasCourseSections,
       sections,
     },
     attempt: attemptRow
@@ -453,6 +490,7 @@ export async function getExamDetail(
           externalLicenseNumber: attemptRow.externalLicenseNumber,
           resultOverride: (attemptRow.resultOverride as "pass" | "fail" | null) ?? null,
           resultOverrideNote: attemptRow.resultOverrideNote ?? null,
+          courseChoice: attemptRow.courseChoice ?? null,
           callSignChoices: parseCallSignChoices(attemptRow.callSignChoices),
           correctedCount: answerRows.filter(
             (a) => a.answerChanged || a.awardedMarks !== null || !!a.staffNote
@@ -517,7 +555,9 @@ export async function getExamCategoryStatusesForAllStudents(): Promise<
   for (const attempt of latest.values()) {
     const category = categoryByExamId.get(attempt.examId);
     if (!category) continue;
-    forStudent(attempt.studentId)[category] = attempt.passed ? "pass" : "fail";
+    // A pass (e.g. on the retired PPG exam) is never overwritten by a fail.
+    const entry = forStudent(attempt.studentId);
+    if (entry[category] !== "pass") entry[category] = attempt.passed ? "pass" : "fail";
   }
 
   return result;

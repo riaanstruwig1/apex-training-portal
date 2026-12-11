@@ -17,6 +17,8 @@ import { requireStudent, requireInstructor, requireCFI } from "@/lib/auth/dal";
 import { logActivity } from "@/lib/activity-log";
 import { saveUpload, UploadError } from "@/lib/uploads";
 import { checkCallSignChoices, normalizeCallSign, parseCallSignChoices } from "@/lib/call-sign";
+import { sectionApplies, courseOptionsFor, isExamCourse } from "@/lib/exam-course";
+import { parseTrainingTypes } from "@/lib/training-types";
 
 async function latestAttempt(studentId: string, examId: string) {
   const [row] = await db
@@ -32,7 +34,7 @@ async function latestAttempt(studentId: string, examId: string) {
  * Safe to call repeatedly -- returns the current (latest) attempt if one
  * exists, whatever its status. Does NOT start a retry on its own; that's
  * an explicit student action via startNewAttempt. */
-export async function ensureAttempt(examId: string) {
+export async function ensureAttempt(examId: string, course?: string) {
   const { user, profile: studentProfile } = await requireStudent();
   // 19 Oct 2026: PG/PPG Intro (Phase 1 only) students can't write exams.
   if (isIntroCourse(studentProfile?.courseLevel)) return null;
@@ -40,9 +42,23 @@ export async function ensureAttempt(examId: string) {
   const existing = await latestAttempt(user.id, examId);
   if (existing) return existing.id;
 
+  // Batch 113: a combined exam (course-tagged sections) needs the student's
+  // course (PPG / PPT / PPC) before the attempt, and the clock, can start.
+  const courseSections = await db
+    .select({ id: examSections.id })
+    .from(examSections)
+    .where(and(eq(examSections.examId, examId), sql`${examSections.course} is not null and ${examSections.course} != 'common'`))
+    .limit(1);
+  let courseChoice: string | null = null;
+  if (courseSections.length > 0) {
+    const allowed = courseOptionsFor(parseTrainingTypes(studentProfile?.trainingType));
+    if (!isExamCourse(course) || !allowed.includes(course)) return null;
+    courseChoice = course;
+  }
+
   const [created] = await db
     .insert(examAttempts)
-    .values({ studentId: user.id, examId, attemptNumber: 1 })
+    .values({ studentId: user.id, examId, attemptNumber: 1, courseChoice })
     .returning();
   return created?.id ?? null;
 }
@@ -80,6 +96,7 @@ export async function startNewAttempt(examId: string): Promise<RetryState> {
     studentId: user.id,
     examId,
     attemptNumber: current.attemptNumber + 1,
+    courseChoice: current.courseChoice, // batch 113: a retake stays on the same course
   });
 
   revalidatePath(`/student/exams/${examId}`);
@@ -176,10 +193,9 @@ export async function submitExam(
     }
   }
 
-  const sectionRows = await db
-    .select()
-    .from(examSections)
-    .where(eq(examSections.examId, examId));
+  const sectionRows = (
+    await db.select().from(examSections).where(eq(examSections.examId, examId))
+  ).filter((s) => sectionApplies(s.course, attempt.courseChoice));
   const sectionIds = sectionRows.map((s) => s.id);
 
   const questionRows = sectionIds.length
@@ -405,7 +421,9 @@ async function rescoreExamAttempt(attemptId: string) {
   const [exam] = await db.select().from(exams).where(eq(exams.id, attempt.examId)).limit(1);
   if (!exam) return;
 
-  const sectionRows = await db.select().from(examSections).where(eq(examSections.examId, exam.id));
+  const sectionRows = (
+    await db.select().from(examSections).where(eq(examSections.examId, exam.id))
+  ).filter((x) => sectionApplies(x.course, attempt.courseChoice));
   const sectionIds = sectionRows.map((x) => x.id);
   const questionRows = sectionIds.length
     ? await db.select().from(examQuestions).where(inArray(examQuestions.sectionId, sectionIds))

@@ -662,6 +662,10 @@ export const examSections = sqliteTable("exam_sections", {
   name: text("name").notNull(),
   order: integer("order").notNull(),
   totalMarks: real("total_marks").notNull(),
+  // Batch 113: combined PPG/PPT/PPC exam. Null or "common" = every candidate
+  // writes this section; "ppg" | "ppt" | "ppc" = only a candidate who chose
+  // that course (examAttempts.courseChoice) sees and is marked on it.
+  course: text("course"),
 });
 
 export const examQuestions = sqliteTable("exam_questions", {
@@ -714,6 +718,9 @@ export const examAttempts = sqliteTable("exam_attempts", {
     .notNull()
     .references(() => exams.id, { onDelete: "cascade" }),
   attemptNumber: integer("attempt_number").notNull().default(1),
+  // Batch 113: which course section of a combined exam this attempt covers
+  // ("ppg" | "ppt" | "ppc"). Null for ordinary single-course exams.
+  courseChoice: text("course_choice"),
   status: text("status", {
     enum: ["in_progress", "submitted", "verified"],
   })

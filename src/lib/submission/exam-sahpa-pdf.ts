@@ -157,13 +157,17 @@ export async function buildSahpaExamPdf(opts: {
   }
 
   const sahpa = exam.category === "pg" || exam.category === "ppg" || exam.category === "ppt";
+  // Batch 113: the combined PPG/PPT/PPC exam -- SAHPA paper layout with the
+  // a-d options listed (student's own pick ticked/crossed), course tick box,
+  // "C / D / E" marks column and a version footer. Keep in step with exam-print.ts.
+  const combined = exam.hasCourseSections;
   const S = 11;
 
   // ---- Cover ----
   if (sahpa) {
     const logo = await embedImage(doc, path.join(process.cwd(), "public", "exam-media", "_branding", "sahpa-logo.png"));
     if (logo) {
-      const w = 112;
+      const w = combined ? 85 : 112;
       const h = (logo.height / logo.width) * w;
       page.drawImage(logo, { x: ML + (CW - w) / 2, y: y - h, width: w, height: h });
       y -= h + 14;
@@ -184,6 +188,12 @@ export async function buildSahpaExamPdf(opts: {
   const field = (label: string, value: string) =>
     para([{ text: `${label}: `, font: f.bold, size: S }, { text: value, font: f.reg, size: S }], { after: 5 });
   field("Student Name", studentName);
+  if (combined) {
+    field("Student No", "________________________");
+    const cc = attempt.courseChoice;
+    const bx = (c: string) => (cc === c ? "[ X ]" : "[   ]");
+    field("Course (tick one)", `${bx("ppg")} PPG     ${bx("ppt")} PPT     ${bx("ppc")} PPC`);
+  }
   field("Date Exam written", fmtDate(attempt.submittedAt));
   field("Instructor name", attempt.verifiedByName ?? "");
   const sigTop = y;
@@ -223,7 +233,7 @@ export async function buildSahpaExamPdf(opts: {
       page.drawText(safeText(t), { x: x + (w - font.widthOfTextAtSize(safeText(t), S)) / 2, y: yy, size: S, font });
     need(60);
     const r1 = y - S;
-    exam.sections.forEach((s, i) => centre(s.code, f.bold, xs(i), colW, r1));
+    exam.sections.forEach((s, i) => centre(combined && s.course && s.course !== "common" ? "C/D/E" : s.code, f.bold, xs(i), colW, r1));
     const r2 = r1 - 18;
     sectionEarned.forEach((v, i) => centre(fmtMark(v), f.reg, xs(i), colW, r2));
     centre(`= ${fmtMark(grandEarned)}`, f.bold, xs(cols), 115, r2);
@@ -264,11 +274,23 @@ export async function buildSahpaExamPdf(opts: {
     { before: 8, after: 16 }
   );
   para([{ text: exam.title.toUpperCase(), font: f.bold, size: 24 }], { after: 2 });
+  if (combined) para([{ text: "PPG  -  PPT  -  PPC", font: f.bold, size: 14 }], { after: 2 });
   if (exam.subtitle) para([{ text: exam.subtitle, font: f.reg, size: 10 }], { after: 12 });
 
   // Verbatim from each exam's own master paper (same text as exam-print.ts).
   const t = (text: string, after = 3, bold = false) => para([{ text, font: bold ? f.bold : f.reg, size: S }], { after });
-  if (exam.category === "pg") {
+  if (combined) {
+    const commonTotal = exam.sections.filter((x) => !x.course || x.course === "common").reduce((n, x) => n + x.totalMarks, 0);
+    const courseTotal = exam.totalMarks - commonTotal;
+    t("You are encouraged to complete this paper as soon as convenient, after or during your course, whilst all information is still fresh in your mind.", 5);
+    t("Air law questions (Section A) to be passed, 100%", 8, true);
+    t("HOW THIS PAPER IS SET UP:", 3, true);
+    t(`Section A (Air Law & Radio) and Section B (Engine, Safety & General Airmanship) are common and must be answered by every candidate (${fmtMark(commonTotal)} marks).`);
+    t(`Then answer ONLY the one section that matches your course: Section C for PPG, Section D for PPT, Section E for PPC (${fmtMark(courseTotal)} marks each). Total ${fmtMark(commonTotal + courseTotal)} marks.`);
+    t("This is a multiple-choice paper. Each question has ONE correct answer. Circle the letter (a, b, c or d) of the answer you choose. Marks per question are shown at the right of each question.");
+    t("NOTE: This is an open book research examination. The test answers must be your own effort, and should not be copied from others!");
+    t("If you change an answer, cross out the first choice clearly and circle the new one.", 14);
+  } else if (exam.category === "pg") {
     t("You are encouraged to complete this paper as soon as convenient, during or after your course, whilst all information is still fresh in your mind.", 5);
     t("All 'airlaw' questions to be passed.", 12, true);
     t("NOTE: This is an open book research examination. Please answer concisely. The test answers must be your own effort and should not be copied from others!");
@@ -289,6 +311,53 @@ export async function buildSahpaExamPdf(opts: {
   // ---- Questions: open-answer wording, the student's own answer only ----
   const mediaDir = path.join(process.cwd(), "public", "exam-media", exam.slug);
   for (const [si, section] of exam.sections.entries()) {
+    if (combined) {
+      newPage();
+      const isCommon = !section.course || section.course === "common";
+      const mustPass = (exam.mustPassSections ?? "").split(",").map((c) => c.trim()).includes(section.code);
+      para([{ text: `SECTION ${section.code}: ${section.name}  -  ${fmtMark(section.totalMarks)} marks`, font: f.bold, size: 12 }], { after: 3 });
+      para(
+        [{ text: isCommon ? `Compulsory for all candidates.${mustPass ? " Must be answered 100% correctly." : ""}` : `Answer this section ONLY if your course is ${(section.course ?? "").toUpperCase()}.`, font: f.ital, size: 10 }],
+        { after: 8 }
+      );
+      for (const q of section.questions) {
+        const got = effectiveMarks(q);
+        const ok = got >= q.marks;
+        need(60);
+        para(
+          [
+            { text: `Question ${q.code.replace(".", "")}:`, font: f.bold, size: S },
+            { text: `   (${fmtMark(q.marks)} mk)`, font: f.bold, size: S },
+          ],
+          { before: 8, after: 2 }
+        );
+        para([{ text: q.prompt, font: f.reg, size: S }], { after: 3 });
+        for (const o of q.options) {
+          const picked = o.id === q.selectedOptionId;
+          para(
+            [
+              { text: `${o.label.toLowerCase()})  ${o.text ?? ""}`, font: picked ? f.bold : f.reg, size: 10.5 },
+              ...(picked ? ([{ text: "  ", font: f.reg, size: 10.5 }, { text: "", font: f.bold, size: 10.5, color: ok ? GREEN : RED, mark: ok ? "tick" : "cross" }] as Seg[]) : []),
+            ],
+            { indent: 14, after: 2 }
+          );
+        }
+        if (!q.selectedOptionId) para([{ text: "(no answer)", font: f.ital, size: 10 }], { after: 2 });
+        if (q.awardedMarks !== null || q.staffNote || q.answerChanged) {
+          const orig = q.options.find((o) => o.id === q.originalOptionId);
+          para(
+            [
+              ...(q.answerChanged ? [{ text: `Answer corrected by instructor (student's answer: ${orig ? orig.label.toLowerCase() : "none"}). `, font: f.bold, size: 10, color: AMBER }] : []),
+              ...(q.awardedMarks !== null ? [{ text: `Mark corrected: ${fmtMark(got)} / ${q.marks}. `, font: f.bold, size: 10, color: AMBER }] : []),
+              ...(q.staffNote ? [{ text: `Instructor note: ${q.staffNote}`, font: f.ital, size: 10 }] : []),
+            ],
+            { after: 2 }
+          );
+        }
+      }
+      para([{ text: `Section Total: ${fmtMark(sectionEarned[si])} / ${fmtMark(section.totalMarks)}`, font: f.bold, size: S }], { align: "right", before: 8, after: 2 });
+      continue;
+    }
     if (si === 0) newPage();
     para([{ text: `SECTION ${section.code}: ${section.name}`, font: f.bold, size: 13 }], { before: si === 0 ? 0 : 10, after: 8 });
     for (const q of section.questions) {
@@ -376,6 +445,11 @@ export async function buildSahpaExamPdf(opts: {
   // Footer on every page: dark red rule + "Page n" on the right, as in the Word copy.
   const pages = doc.getPages();
   pages.forEach((p, i) => {
+    if (combined) {
+      const label = safeText(`SAHPA Powered Flight Theoretical Knowledge Test (PPG / PPT / PPC) - ${exam.subtitle ?? ""} - Page ${i + 1} of ${pages.length}`);
+      p.drawText(label, { x: ML + (CW - f.reg.widthOfTextAtSize(label, 8)) / 2, y: 28, size: 8, font: f.reg, color: GREY });
+      return;
+    }
     p.drawLine({ start: { x: ML, y: 40 }, end: { x: W - MR, y: 40 }, thickness: 1, color: DARKRED });
     const label = `Page ${i + 1}`;
     p.drawText(label, { x: W - MR - f.reg.widthOfTextAtSize(label, 9), y: 28, size: 9, font: f.reg });
