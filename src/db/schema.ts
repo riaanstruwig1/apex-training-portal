@@ -1130,6 +1130,10 @@ export const safetyNotices = sqliteTable("safety_notices", {
   sendDone: integer("send_done", { mode: "boolean" }).notNull().default(false),
   // Batch 109: "Save only" -- on everyone's screen, no WhatsApp (can be sent later).
   whatsappSkipped: integer("whatsapp_skipped", { mode: "boolean" }).notNull().default(false),
+  // Batch 115: numbers whose WhatsApp failed on the last send (JSON array), for "Resend to failed".
+  failedPhones: text("failed_phones"),
+  // Batch 115: why the last send didn't go out (e.g. WhatsApp not connected).
+  sendError: text("send_error"),
 });
 
 

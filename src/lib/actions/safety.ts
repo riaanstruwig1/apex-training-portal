@@ -8,7 +8,7 @@ import { safetyNotices, siteSettings, users } from "@/db/schema";
 import { getCurrentUser, requireCFI } from "@/lib/auth/dal";
 import { saveUpload, UploadError } from "@/lib/uploads";
 import { logActivity } from "@/lib/activity-log";
-import { canSendSafetyNotices, sendSafetyNoticeWhatsApps, snRef } from "@/lib/safety-notices";
+import { canSendSafetyNotices, parseFailedPhones, sendSafetyNoticeWhatsApps, snRef } from "@/lib/safety-notices";
 
 export type SafetyState = { error?: string; success?: string } | undefined;
 
@@ -89,6 +89,31 @@ export async function sendSavedSafetyNotice(_prev: SafetyState, formData: FormDa
   after(() => sendSafetyNoticeWhatsApps(n.id).catch((e) => console.error("[safety notice]", e)));
   revalidateSafety();
   return { success: `${snRef(n.number)}: WhatsApps going out now.` };
+}
+
+/** Batch 115 (Riaan, 14 Dec 2026): resend a sent notice -- to the numbers
+ * that failed last time, or to everyone again. */
+export async function resendSafetyNotice(_prev: SafetyState, formData: FormData): Promise<SafetyState> {
+  const user = await getCurrentUser();
+  if (!user || !(await canSendSafetyNotices(user))) return { error: "Only the CFI or the Safety Officer can send safety notices." };
+  const id = String(formData.get("id") ?? "");
+  const mode = String(formData.get("mode") ?? "") === "failed" ? "failed" : "all";
+  const [n] = await db.select().from(safetyNotices).where(eq(safetyNotices.id, id)).limit(1);
+  if (!n) return { error: "Notice not found." };
+  if (n.whatsappSkipped) return { error: "Use Send WhatsApp now for a notice that was saved only." };
+  if (!n.sendDone) return { error: `${snRef(n.number)} is still sending - wait a minute and refresh.` };
+  if (mode === "failed" && parseFailedPhones(n.failedPhones).length === 0) return { error: "No failed numbers to resend to." };
+  // Compare-and-set so a double click can't start two sends.
+  const claimed = await db
+    .update(safetyNotices)
+    .set({ sendDone: false })
+    .where(and(eq(safetyNotices.id, n.id), eq(safetyNotices.sendDone, true)))
+    .returning({ id: safetyNotices.id });
+  if (claimed.length === 0) return { error: `${snRef(n.number)} is already sending.` };
+  await logActivity(user, "safety_notice_resend", null, `${snRef(n.number)}: ${mode === "failed" ? "to the failed numbers" : "to everyone"}`);
+  after(() => sendSafetyNoticeWhatsApps(n.id, mode).catch((e) => console.error("[safety notice]", e)));
+  revalidateSafety();
+  return { success: "Resending now - refresh in a minute to see the count." };
 }
 
 export async function setSafetyOfficer(_prev: SafetyState, formData: FormData): Promise<SafetyState> {

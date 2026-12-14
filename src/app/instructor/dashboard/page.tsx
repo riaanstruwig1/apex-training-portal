@@ -12,6 +12,7 @@ import { countPasswordResetRequests } from "@/lib/password-resets";
 import { getSafetyOfficerId } from "@/lib/safety-notices";
 import { compareByName } from "@/lib/sort-by-name";
 import SafetyNoticeBanner from "@/components/safety-notice-banner";
+import WhatsAppStatusBanner from "@/components/whatsapp-status-banner";
 
 /**
  * Batch 110 (Riaan, 27 Nov 2026): a dashboard for the CFI, the Safety Officer
@@ -156,6 +157,8 @@ export default async function StaffDashboard() {
           </p>
         </div>
       </div>
+
+      {isCFI || isSO ? <WhatsAppStatusBanner /> : null}
 
       <section>
         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">Needs your review</h2>

@@ -57,6 +57,47 @@ export async function sendWhatsAppText(phone: string, message: string): Promise<
   }
 }
 
+/**
+ * Batch 115 (Riaan, 14 Dec 2026): Green-API accepts and QUEUES messages even
+ * when the instance is logged out of WhatsApp ("notAuthorized"), so a send
+ * looked successful while nothing reached the phones. Check the connection
+ * first. Cached for 60 s so pages that show the warning don't call Green-API
+ * on every view.
+ */
+export type WhatsAppState = { configured: boolean; state: string | null; authorized: boolean; error?: string };
+let stateCache: { at: number; value: WhatsAppState } | null = null;
+
+export async function getWhatsAppState(fresh = false): Promise<WhatsAppState> {
+  const idInstance = process.env.GREEN_API_ID_INSTANCE;
+  const token = process.env.GREEN_API_TOKEN_INSTANCE;
+  if (!idInstance || !token) return { configured: false, state: null, authorized: false };
+  if (!fresh && stateCache && Date.now() - stateCache.at < 60_000) return stateCache.value;
+  const base = (process.env.GREEN_API_URL || "https://api.green-api.com").replace(/\/+$/, "");
+  let value: WhatsAppState;
+  try {
+    const res = await fetch(`${base}/waInstance${idInstance}/getStateInstance/${token}`, { signal: AbortSignal.timeout(8000) });
+    const data = (await res.json().catch(() => null)) as { stateInstance?: string } | null;
+    const state = data?.stateInstance ?? null;
+    value = res.ok && state
+      ? { configured: true, state, authorized: state === "authorized" }
+      : { configured: true, state: null, authorized: false, error: `Green-API status check failed (${res.status})` };
+  } catch (err) {
+    value = { configured: true, state: null, authorized: false, error: `Green-API status check failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  stateCache = { at: Date.now(), value };
+  return value;
+}
+
+/** Plain-language reason for a WhatsApp state that is not "authorized". */
+export function whatsAppStateText(s: WhatsAppState): string {
+  if (!s.configured) return "WhatsApp is not set up (Green-API variables missing in Railway).";
+  if (s.error) return s.error;
+  if (s.state === "notAuthorized") return "WhatsApp is logged out (Green-API: not authorized).";
+  if (s.state === "blocked") return "The WhatsApp number is blocked (Green-API: blocked).";
+  if (s.state === "yellowCard") return "WhatsApp has limited the number for a while (Green-API: yellow card).";
+  return `WhatsApp is not connected (Green-API: ${s.state ?? "unknown"}).`;
+}
+
 // ---------------------------------------------------------------------------
 // Batch 82 (26 Oct 2026): sending to a group chat (Team Apex birthday wishes),
 // sending a file (Forms & procedures -> Send), and listing the groups the

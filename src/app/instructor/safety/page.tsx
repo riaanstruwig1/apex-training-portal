@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { requireInstructor } from "@/lib/auth/dal";
-import { canSendSafetyNotices, getSafetyNotices, snRef, fmtSaDate } from "@/lib/safety-notices";
-import SafetyNoticeForm, { SendSavedNoticeButton } from "./safety-form";
+import { canSendSafetyNotices, getSafetyNotices, snRef, fmtSaDate, parseFailedPhones, namesForPhones } from "@/lib/safety-notices";
+import { formatPhone } from "@/lib/invite-message";
+import WhatsAppStatusBanner from "@/components/whatsapp-status-banner";
+import SafetyNoticeForm, { ResendNoticeButtons, SendSavedNoticeButton } from "./safety-form";
 
 /** Batch 108 (Riaan, 27 Nov 2026): safety notices -- the CFI and the Safety
  * Officer send them (every student and pilot gets a WhatsApp); all staff see the list. */
@@ -9,6 +11,8 @@ export default async function StaffSafetyPage() {
   const staff = await requireInstructor();
   const [notices, canSend] = await Promise.all([getSafetyNotices(), canSendSafetyNotices(staff)]);
   const next = snRef((notices[0]?.number ?? 0) + 1);
+  // Batch 115: who the failed numbers belong to.
+  const failedNames = await namesForPhones([...new Set(notices.flatMap((n) => parseFailedPhones(n.failedPhones)))]);
   return (
     <div className="space-y-6">
       <div>
@@ -19,6 +23,7 @@ export default async function StaffSafetyPage() {
           <Link href="/safety" className="text-red-600 hover:underline">See them as a student sees them</Link>
         </p>
       </div>
+      <WhatsAppStatusBanner />
       {canSend ? (
         <section className="rounded-xl border-2 border-amber-300 bg-amber-50 p-4">
           <h2 className="mb-3 text-sm font-semibold text-amber-900">New safety notice - {next}</h2>
@@ -66,6 +71,22 @@ export default async function StaffSafetyPage() {
                           <span className="text-green-700">{n.sentOk} sent</span>
                           {n.sentFailed > 0 && <span className="ml-1 text-red-600">{n.sentFailed} failed</span>}
                           <span className="ml-1 text-slate-400">of {n.recipients}{n.sendDone ? "" : " (sending...)"}</span>
+                          {n.sendError && <div className="mt-0.5 whitespace-normal font-semibold text-red-700">Not sent: {n.sendError}</div>}
+                          {parseFailedPhones(n.failedPhones).length > 0 && (
+                            <details className="mt-0.5 text-red-700">
+                              <summary className="cursor-pointer">Who failed</summary>
+                              <ul className="mt-0.5 whitespace-normal">
+                                {parseFailedPhones(n.failedPhones).map((p) => (
+                                  <li key={p}>
+                                    {failedNames.get(p) || "Unknown"} - {formatPhone(p)}
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          )}
+                          {canSend && n.sendDone && (
+                            <ResendNoticeButtons id={n.id} label={snRef(n.number)} failed={parseFailedPhones(n.failedPhones).length} />
+                          )}
                         </>
                       )}
                     </td>

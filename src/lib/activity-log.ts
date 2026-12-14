@@ -33,6 +33,7 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   safety_notice: "Sent safety notice",
   safety_notice_saved: "Saved safety notice (no WhatsApp)",
   safety_notice_whatsapp: "Sent safety notice WhatsApps",
+  safety_notice_resend: "Resent safety notice WhatsApps",
   safety_officer: "Safety Officer changed",
   quality_person: "Quality person changed",
   occurrence_report: "Occurrence report",

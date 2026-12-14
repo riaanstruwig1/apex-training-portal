@@ -3,7 +3,7 @@ import { desc, eq, inArray, and } from "drizzle-orm";
 import { db } from "@/db";
 import { safetyNotices, siteSettings, studentProfiles, users } from "@/db/schema";
 import { HUB_URL, normalizePhone } from "@/lib/invite-message";
-import { sendWhatsAppText } from "@/lib/whatsapp";
+import { getWhatsAppState, sendWhatsAppText, whatsAppStateText } from "@/lib/whatsapp";
 
 export type SafetyNotice = typeof safetyNotices.$inferSelect;
 
@@ -72,23 +72,70 @@ export function safetyMessage(n: SafetyNotice): string {
 
 /** Sends the notice to everyone, one by one (a short pause between sends so
  * WhatsApp doesn't see a burst), and records how many went out. */
-export async function sendSafetyNoticeWhatsApps(noticeId: string): Promise<void> {
+export function parseFailedPhones(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Batch 115: who the failed numbers belong to (name + number), for the list. */
+export async function namesForPhones(phones: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (phones.length === 0) return out;
+  const want = new Set(phones);
+  const people = await db.select({ id: users.id, name: users.name, phone: users.phone }).from(users);
+  const sp = await db.select({ userId: studentProfiles.userId, phone: studentProfiles.phone }).from(studentProfiles);
+  const nameOf = new Map(people.map((p) => [p.id, p.name]));
+  for (const p of people) {
+    const n = normalizePhone(p.phone);
+    if (n && want.has(n) && !out.has(n)) out.set(n, p.name);
+  }
+  for (const p of sp) {
+    const n = normalizePhone(p.phone);
+    if (n && want.has(n) && !out.has(n)) out.set(n, nameOf.get(p.userId) ?? "");
+  }
+  return out;
+}
+
+/** Sends the notice one by one (a short pause between sends so WhatsApp
+ * doesn't see a burst) and records how many went out and which failed.
+ * Batch 115: mode "failed" resends only to the numbers that failed last time. */
+export async function sendSafetyNoticeWhatsApps(noticeId: string, mode: "all" | "failed" = "all"): Promise<void> {
   const [n] = await db.select().from(safetyNotices).where(eq(safetyNotices.id, noticeId)).limit(1);
   if (!n) return;
-  const phones = await recipientPhones();
-  await db.update(safetyNotices).set({ recipients: phones.length }).where(eq(safetyNotices.id, noticeId));
+  const phones = mode === "failed" ? parseFailedPhones(n.failedPhones) : await recipientPhones();
+  let ok = mode === "failed" ? n.sentOk : 0;
+  if (mode === "all") await db.update(safetyNotices).set({ recipients: phones.length, sentOk: 0, sentFailed: 0 }).where(eq(safetyNotices.id, noticeId));
+  // Batch 115: don't count queued messages as sent while WhatsApp is logged out.
+  const wa = await getWhatsAppState(true);
+  if (!wa.authorized) {
+    const all = phones;
+    await db
+      .update(safetyNotices)
+      .set({ sentFailed: all.length, failedPhones: JSON.stringify(all), sendError: whatsAppStateText(wa), sendDone: true })
+      .where(eq(safetyNotices.id, noticeId));
+    return;
+  }
   const msg = safetyMessage(n);
-  let ok = 0;
-  let failed = 0;
+  const failedList: string[] = [];
+  let done = 0;
   for (const phone of phones) {
     const r = await sendWhatsAppText(phone, msg).catch((e) => ({ ok: false as const, error: String(e) }));
     if (r.ok) ok++;
     else {
-      failed++;
+      failedList.push(phone);
       console.error("[safety notice WhatsApp]", phone.slice(0, 5) + "...", r.error);
     }
-    if ((ok + failed) % 10 === 0) await db.update(safetyNotices).set({ sentOk: ok, sentFailed: failed }).where(eq(safetyNotices.id, noticeId));
+    done++;
+    if (done % 10 === 0) await db.update(safetyNotices).set({ sentOk: ok, sentFailed: failedList.length }).where(eq(safetyNotices.id, noticeId));
     await new Promise((res) => setTimeout(res, 1200));
   }
-  await db.update(safetyNotices).set({ sentOk: ok, sentFailed: failed, sendDone: true }).where(eq(safetyNotices.id, noticeId));
+  await db
+    .update(safetyNotices)
+    .set({ sentOk: ok, sentFailed: failedList.length, failedPhones: JSON.stringify(failedList), sendError: null, sendDone: true })
+    .where(eq(safetyNotices.id, noticeId));
 }

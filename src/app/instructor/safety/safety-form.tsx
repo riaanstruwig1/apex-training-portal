@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { createSafetyNotice, sendSavedSafetyNotice, type SafetyState } from "@/lib/actions/safety";
+import { createSafetyNotice, resendSafetyNotice, sendSavedSafetyNotice, type SafetyState } from "@/lib/actions/safety";
 
 const input = "mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm";
 
@@ -82,6 +82,37 @@ export function SendSavedNoticeButton({ id, label }: { id: string; label: string
         {pending ? "Sending..." : "Send WhatsApp now"}
       </button>
       {state?.error && <p className="mt-1 text-xs text-red-600">{state.error}</p>}
+    </form>
+  );
+}
+
+/** Batch 115: resend a sent notice -- to the failed numbers, or to everyone. */
+export function ResendNoticeButtons({ id, label, failed }: { id: string; label: string; failed: number }) {
+  const [state, action, pending] = useActionState<SafetyState, FormData>(resendSafetyNotice, undefined);
+  return (
+    <form
+      action={action}
+      className="mt-1 flex flex-wrap gap-1"
+      onSubmit={(e) => {
+        const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+        const q =
+          submitter?.value === "failed"
+            ? `Resend ${label} to the ${failed} number(s) that failed?`
+            : `Resend ${label} to EVERYONE again? Students and pilots who already got it will get it a second time.`;
+        if (!confirm(q)) e.preventDefault();
+      }}
+    >
+      <input type="hidden" name="id" value={id} />
+      {failed > 0 && (
+        <button name="mode" value="failed" disabled={pending} className="rounded bg-red-600 px-2 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60">
+          {pending ? "Sending..." : `Resend to failed (${failed})`}
+        </button>
+      )}
+      <button name="mode" value="all" disabled={pending} className="rounded border border-amber-500 bg-white px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60">
+        Resend to everyone
+      </button>
+      {state?.error && <p className="w-full text-xs text-red-600">{state.error}</p>}
+      {state?.success && <p className="w-full text-xs text-green-700">{state.success}</p>}
     </form>
   );
 }
